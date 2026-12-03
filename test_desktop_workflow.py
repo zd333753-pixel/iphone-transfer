@@ -95,7 +95,8 @@ class InterfaceTests(unittest.TestCase):
                     self.assertEqual(fn(lambda message:None),{'files':1})
                 self.assertEqual(export.call_args.kwargs['format'],'jpeg')
                 self.assertEqual(export.call_args.kwargs['quality'],98)
-                self.assertEqual(export.call_args.args[1],target)
+                # Windows TEMP may use an 8.3 alias; compare canonical paths.
+                self.assertEqual(export.call_args.args[1],target.resolve())
                 self.assertEqual(len(export.call_args.args[0]),1)
             finally:w.close()
     def test_removed_private_feature_is_absent_even_with_old_enabled_settings(self):

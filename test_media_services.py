@@ -27,7 +27,7 @@ class MediaServicesTests(unittest.TestCase):
             real_loads=json.loads
             with patch('media_services.json.loads',wraps=real_loads) as reads:
                 groups=scan_duplicates([old,master])
-                self.assertEqual(Path(groups[0][0]['path']).parent,master)
+                self.assertEqual(Path(groups[0][0]['path']).parent,master.resolve())
                 self.assertTrue(media_services._protected(master/'photo.JPG'))
                 self.assertTrue(media_services._protected(master))
                 self.assertEqual(reads.call_count,1)
@@ -263,7 +263,7 @@ class MediaServicesTests(unittest.TestCase):
             result=quarantine_duplicates([group],root)
             self.assertTrue(keeper.exists()); self.assertTrue(protected.exists()); self.assertFalse(redundant.exists()); self.assertEqual(result['files'],1)
             journal=json.loads(Path(result['journal']).read_text(encoding='utf-8')); moved=journal['moves'][0]
-            self.assertEqual(moved['state'],'moved'); self.assertEqual(Path(moved['destination']).read_bytes(),b'same-image'); self.assertEqual(moved['source'],str(redundant))
+            self.assertEqual(moved['state'],'moved'); self.assertEqual(Path(moved['destination']).read_bytes(),b'same-image'); self.assertEqual(moved['source'],str(redundant.resolve()))
 
     def test_changed_duplicate_is_never_removed(self):
         with tempfile.TemporaryDirectory() as folder:
