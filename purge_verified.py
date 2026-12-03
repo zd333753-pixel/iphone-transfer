@@ -1,4 +1,5 @@
 """Delete only an explicitly approved quarantine set, after fresh SHA-256 checks."""
+from i18n import tr, tf
 import argparse
 import hashlib
 import json
@@ -17,7 +18,7 @@ def no_links(path):
     for item in (path,*path.parents):
         value=item.lstat()
         if stat.S_ISLNK(value.st_mode) or getattr(value,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',1024):
-            raise ValueError('Ссылки не допускаются: '+str(item))
+            raise ValueError(tr('Ссылки не допускаются: ')+str(item))
 
 def sha256(path,read_progress=None):
     before=signature(path);digest=hashlib.sha256()
@@ -25,34 +26,34 @@ def sha256(path,read_progress=None):
         while block:=stream.read(4*1024*1024):
             digest.update(block)
             if read_progress:read_progress(len(block))
-    if signature(path)!=before:raise OSError('Файл изменился во время проверки: '+str(path))
+    if signature(path)!=before:raise OSError(tr('Файл изменился во время проверки: ')+str(path))
     return digest.hexdigest(),before
 
 def prepare(journal_path,audit_path,approved_root):
     root=Path(approved_root).absolute();no_links(root);root=root.resolve(strict=True)
-    if root==Path(root.anchor):raise ValueError('Нельзя удалять содержимое корня диска.')
+    if root==Path(root.anchor):raise ValueError(tr('Нельзя удалять содержимое корня диска.'))
     journal_path=Path(journal_path).resolve(strict=True);audit_path=Path(audit_path).resolve(strict=True)
-    if journal_path.parent!=root or audit_path.parent!=root:raise ValueError('Журнал и проверка должны находиться в одобренной папке.')
+    if journal_path.parent!=root or audit_path.parent!=root:raise ValueError(tr('Журнал и проверка должны находиться в одобренной папке.'))
     no_links(journal_path);no_links(audit_path)
     journal=json.loads(journal_path.read_text(encoding='utf-8'));audit=json.loads(audit_path.read_text(encoding='utf-8'))
     if not journal.get('finished') or audit.get('status')!='passed' or audit.get('failures'):
-        raise ValueError('Нет завершённой успешной проверки копий.')
-    if Path(audit['journal']).resolve()!=journal_path:raise ValueError('Проверка относится к другому журналу.')
+        raise ValueError(tr('Нет завершённой успешной проверки копий.'))
+    if Path(audit['journal']).resolve()!=journal_path:raise ValueError(tr('Проверка относится к другому журналу.'))
     verified={os.path.normcase(str(Path(item['destination']).resolve())):item for item in audit['records']}
-    if len(verified)!=audit['verified_files'] or len(journal['moves'])!=len(verified):raise ValueError('Наборы проверки и журнала не совпадают.')
+    if len(verified)!=audit['verified_files'] or len(journal['moves'])!=len(verified):raise ValueError(tr('Наборы проверки и журнала не совпадают.'))
     entries=[];seen=set()
     for item in journal['moves']:
         destination=Path(item['destination']).absolute()
         if destination.parent.resolve()!=root or not destination.resolve().is_relative_to(root):
-            raise ValueError('Удаление вне одобренной папки запрещено.')
+            raise ValueError(tr('Удаление вне одобренной папки запрещено.'))
         key=os.path.normcase(str(destination.resolve()))
-        if key in seen:raise ValueError('Повтор пути в журнале.')
+        if key in seen:raise ValueError(tr('Повтор пути в журнале.'))
         seen.add(key);record=verified.get(key);keeper=Path(item['keeper']).absolute()
         if not record or record['sha256']!=item['sha256'] or record['size']!=item['size']:
-            raise ValueError('Контрольная сумма журнала не совпадает с проверкой.')
-        if Path(record['keeper']).resolve()!=keeper.resolve():raise ValueError('Изменился путь основной копии.')
-        if keeper.resolve().is_relative_to(root):raise ValueError('Основная копия находится в папке удаления.')
-        if item.get('state') not in ('moved','purged'):raise ValueError('Изменилось состояние файла: '+item.get('state',''))
+            raise ValueError(tr('Контрольная сумма журнала не совпадает с проверкой.'))
+        if Path(record['keeper']).resolve()!=keeper.resolve():raise ValueError(tr('Изменился путь основной копии.'))
+        if keeper.resolve().is_relative_to(root):raise ValueError(tr('Основная копия находится в папке удаления.'))
+        if item.get('state') not in ('moved','purged'):raise ValueError(tr('Изменилось состояние файла: ')+item.get('state',''))
         entries.append((item,destination,keeper))
     return root,journal_path,journal,entries
 
@@ -93,27 +94,27 @@ def purge(journal_path,audit_path,approved_root,*,execute=False,progress=lambda 
         try:
             for index,(item,destination,keeper) in enumerate(entries,1):
                 if signature(journal_path)!=original_sig:
-                    failures.append(dict(destination=str(destination),error='Журнал изменён другим процессом; удаление остановлено.'));break
+                    failures.append(dict(destination=str(destination),error=tr('Журнал изменён другим процессом; удаление остановлено.')));break
                 key=os.path.normcase(str(destination.resolve()))
                 try:
                     no_links(keeper)
-                    if not keeper.is_file() or keeper.stat().st_size!=item['size']:raise OSError('Основная копия отсутствует или изменила размер.')
+                    if not keeper.is_file() or keeper.stat().st_size!=item['size']:raise OSError(tr('Основная копия отсутствует или изменила размер.'))
                     keeper_digest,keeper_sig=sha256(keeper,read_chunk)
-                    if keeper_digest!=item['sha256']:raise OSError('Основная копия больше не совпадает по SHA-256.')
+                    if keeper_digest!=item['sha256']:raise OSError(tr('Основная копия больше не совпадает по SHA-256.'))
                     if not destination.exists():
                         previous=known.get(key)
                         if not previous or previous.get('sha256')!=item['sha256'] or previous.get('state') not in ('planned','purged'):
-                            raise FileNotFoundError('Лишняя копия исчезла до зарегистрированного удаления.')
+                            raise FileNotFoundError(tr('Лишняя копия исчезла до зарегистрированного удаления.'))
                         already.append(str(destination));item.update(state='purged',purged_at=previous.get('time',time.time()));continue
                     no_links(destination)
-                    if destination.stat().st_size!=item['size']:raise OSError('Лишняя копия изменила размер.')
+                    if destination.stat().st_size!=item['size']:raise OSError(tr('Лишняя копия изменила размер.'))
                     digest,destination_sig=sha256(destination,read_chunk)
-                    if digest!=item['sha256']:raise OSError('Лишняя копия больше не совпадает по SHA-256.')
-                    if signature(keeper)!=keeper_sig or signature(destination)!=destination_sig:raise OSError('Файл изменился перед удалением.')
+                    if digest!=item['sha256']:raise OSError(tr('Лишняя копия больше не совпадает по SHA-256.'))
+                    if signature(keeper)!=keeper_sig or signature(destination)!=destination_sig:raise OSError(tr('Файл изменился перед удалением.'))
                     plan=dict(destination=str(destination),keeper=str(keeper),size=item['size'],sha256=digest,time=time.time(),state='planned')
                     append(plan)
                     if signature(journal_path)!=original_sig or signature(keeper)!=keeper_sig or signature(destination)!=destination_sig:
-                        raise OSError('Исходные данные изменились; удаление не выполнено.')
+                        raise OSError(tr('Исходные данные изменились; удаление не выполнено.'))
                     try:destination.unlink()
                     except PermissionError:
                         # Only the verified, explicitly approved redundant file.

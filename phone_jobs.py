@@ -1,4 +1,5 @@
 """Desktop copy sessions. No deletion or phone mutations on discovery."""
+from i18n import tr, tf
 import asyncio
 from contextlib import closing
 import json
@@ -35,7 +36,7 @@ async def discover(root, transport='USB', host='', inventory=True, progress=lamb
     phone=None
     try:
         phone=await AFC.connect(expected_device(root))
-        if phone is None:raise ConnectionError('iPhone не найден. Подключите кабель, разблокируйте телефон и разрешите доступ.')
+        if phone is None:raise ConnectionError(tr('iPhone не найден. Подключите кабель, разблокируйте телефон и разрешите доступ.'))
         values=phone.lockdown.all_values
         info=await phone.afc.get_device_info()
         objects=await phone.inventory(progress) if inventory else []
@@ -44,7 +45,7 @@ async def discover(root, transport='USB', host='', inventory=True, progress=lamb
             suffix=Path(obj['name']).suffix.lower()
             if suffix not in VIDEO|PHOTO:continue
             local=Path(root)/'AFC'/obj['path'].lstrip('/')
-            items.append(dict(id=obj['path'],path=str(local) if local.is_file() else '',name=obj['name'],size=obj['size'],kind='video' if suffix in VIDEO else 'photo',date=obj.get('mtime',''),album='Версии с правками' if '/Mutations/' in obj['path'] else obj.get('mtime','')[:7],source='phone',obj=obj))
+            items.append(dict(id=obj['path'],path=str(local) if local.is_file() else '',name=obj['name'],size=obj['size'],kind='video' if suffix in VIDEO else 'photo',date=obj.get('mtime',''),album=tr('Версии с правками') if '/Mutations/' in obj['path'] else obj.get('mtime','')[:7],source='phone',obj=obj))
         return dict(identity=phone.identity,name=values.get('DeviceName','iPhone'),transport=transport,total=int(info.get('FSTotalBytes',0)),free=int(info.get('FSFreeBytes',0)),objects=objects,items=items)
     finally:
         if phone:await phone.close()
@@ -55,10 +56,10 @@ async def discover(root, transport='USB', host='', inventory=True, progress=lamb
 @serialized_device
 async def enable_wifi(root):
     phone=await AFC.connect(expected_device(root))
-    if phone is None:raise ConnectionError('Для первого включения Wi-Fi подключите iPhone кабелем.')
+    if phone is None:raise ConnectionError(tr('Для первого включения Wi-Fi подключите iPhone кабелем.'))
     try:
         await phone.lockdown.set_value(True,'com.apple.mobile.wireless_lockdown','EnableWifiConnections')
-        return 'Wi-Fi включён для этого компьютера. Телефон и ПК должны быть в одной сети.'
+        return tr('Wi-Fi включён для этого компьютера. Телефон и ПК должны быть в одной сети.')
     finally:await phone.close()
 
 @serialized_device
@@ -70,7 +71,7 @@ async def discover_albums(root,transport='USB',host='',progress=lambda x:None):
     phone=None
     try:
         phone=await AFC.connect(expected_device(root))
-        if phone is None:raise ConnectionError('Подключите и разблокируйте iPhone.')
+        if phone is None:raise ConnectionError(tr('Подключите и разблокируйте iPhone.'))
         with tempfile.TemporaryDirectory(prefix='iphone-albums-') as folder:
             for name in ('Photos.sqlite','Photos.sqlite-wal'):
                 remote='/PhotoData/'+name
@@ -80,9 +81,9 @@ async def discover_albums(root,transport='USB',host='',progress=lambda x:None):
                 try:
                     with (Path(folder)/name).open('wb') as output:
                         while remaining:
-                            progress('Читаю альбомы iPhone…')
+                            progress(tr('Читаю альбомы iPhone…'))
                             block=await phone.afc.fread(handle,min(4*1024*1024,remaining))
-                            if not block:raise OSError('Не удалось прочитать список альбомов полностью.')
+                            if not block:raise OSError(tr('Не удалось прочитать список альбомов полностью.'))
                             output.write(block);remaining-=len(block)
                 finally:await phone.afc.fclose(handle)
             return read_photo_albums(Path(folder)/'Photos.sqlite')
@@ -99,13 +100,13 @@ def create_session(root, device, selected_ids=None):
         selected=set(selected_ids)
         families={media_family(obj) for obj in objects if obj['path'] in selected}
         objects=[obj for obj in objects if media_family(obj) in families]
-    if not objects:raise ValueError('Нет файлов для копирования. Выберите фото или видео на iPhone.')
+    if not objects:raise ValueError(tr('Нет файлов для копирования. Выберите фото или видео на iPhone.'))
     needed=0
     for obj in objects:
         target=root/'AFC'/obj['path'].lstrip('/')
         if not target.is_file() or target.stat().st_size!=obj['size']:needed+=obj['size']
     if shutil.disk_usage(root).free<needed+max(obj['size'] for obj in objects)+512*1024*1024:
-        raise OSError('В папке назначения недостаточно свободного места для выбранных файлов.')
+        raise OSError(tr('В папке назначения недостаточно свободного места для выбранных файлов.'))
     session=root/'_program'/'sessions'/(time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8])
     session.mkdir(parents=True)
     engine=Engine(root,0,False,session)

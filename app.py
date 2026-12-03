@@ -1,11 +1,17 @@
 """Entry point: desktop shell or isolated legacy/desktop copy worker."""
+from i18n import tr, tf
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
-from engine import worker
 DEFAULT=str(Path.home()/'Pictures'/'iPhone Transfer')
+
+async def worker(*args,**kwargs):
+    # Import after the CLI language is activated, so worker messages match the UI.
+    from engine import worker as phone_worker
+    return await phone_worker(*args,**kwargs)
 def read_status(path,previous=None):
     try:return json.loads(Path(path).read_text(encoding='utf-8'))
     except (OSError,ValueError):return previous
@@ -19,12 +25,15 @@ def main():
     parser.add_argument('--start',action='store_true')
     parser.add_argument('--session-dir')
     parser.add_argument('--screenshot-dir')
-    parser.add_argument('--no-phone-probe',action='store_true',help='Не искать iPhone автоматически при работе с локальным архивом')
-    parser.add_argument('--export-request',help='Выполнить отдельное проверяемое задание экспорта фотографий')
+    parser.add_argument('--no-phone-probe',action='store_true',help=tr('Не искать iPhone автоматически при работе с локальным архивом'))
+    parser.add_argument('--export-request',help=tr('Выполнить отдельное проверяемое задание экспорта фотографий'))
     args=parser.parse_args()
-    if args.limit_gb<0:parser.error('Лимит должен быть неотрицательным')
+    if os.environ.get('IPHONE_TRANSFER_LANGUAGE'):
+        from i18n import activate
+        activate(os.environ['IPHONE_TRANSFER_LANGUAGE'])
+    if args.limit_gb<0:parser.error(tr('Лимит должен быть неотрицательным'))
     if args.export_request:
-        if args.worker or args.move or args.start:parser.error('Задание экспорта нельзя совмещать с операцией телефона')
+        if args.worker or args.move or args.start:parser.error(tr('Задание экспорта нельзя совмещать с операцией телефона'))
         try:
             job=json.loads(Path(args.export_request).read_text(encoding='utf-8'))
             if job.get('operation')!='photo_export' or not isinstance(job.get('paths'),list) or not job['paths'] or not all(isinstance(path,str) and path.strip() for path in job['paths']):return 2

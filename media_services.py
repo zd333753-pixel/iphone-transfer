@@ -1,5 +1,6 @@
 """Local archive services. No function in this module deletes from an iPhone."""
 from __future__ import annotations
+from i18n import tr, tf
 import collections
 import contextlib
 import datetime as dt
@@ -31,7 +32,7 @@ class CancelledError(Exception):
     pass
 
 def _check(cancel):
-    if cancel is not None and cancel.is_set():raise CancelledError('Операция остановлена')
+    if cancel is not None and cancel.is_set():raise CancelledError(tr('Операция остановлена'))
 
 def _sig(path):
     st=Path(path).stat()
@@ -49,17 +50,11 @@ def _sha(path,cancel=None,on_bytes=None):
 
 class _OperationProgress:
     """Optional structured metrics alongside the original string callback API."""
-    STAGES={'enumerate':'Составление списка','hash':'Проверка содержимого',
-            'verify_source':'Проверка дубликата','verify_keeper':'Проверка основной копии',
-            'copy':'Копирование','verify_target':'Проверка записанной копии',
-            'reverify_keeper':'Повторная проверка основной копии',
-            'verify_quarantine':'Проверка файла карантина','restore_copy':'Восстановление файла',
-            'verify_restored':'Проверка восстановленного файла',
-            'commit':'Сохранение результата','complete':'Завершено'}
+    STAGES={'enumerate': 'Составление списка', 'hash': 'Проверка содержимого', 'verify_source': 'Проверка дубликата', 'verify_keeper': 'Проверка основной копии', 'copy': 'Копирование', 'verify_target': 'Проверка записанной копии', 'reverify_keeper': 'Повторная проверка основной копии', 'verify_quarantine': 'Проверка файла карантина', 'restore_copy': 'Восстановление файла', 'verify_restored': 'Проверка восстановленного файла', 'commit': 'Сохранение результата', 'complete': 'Завершено'}
     def __init__(self,callback,operation):
         self.callback=callback; self.operation=operation; self.started=time.monotonic()
         self.files_done=0; self.files_total=None; self.bytes_done=0; self.bytes_total=None
-        self.stage='enumerate'; self.message='Подготовка списка файлов'
+        self.stage='enumerate'; self.message=tr('Подготовка списка файлов')
         self.last_emit=None
     def emit(self,*,force=False,announce=False):
         now=time.monotonic()
@@ -78,7 +73,7 @@ class _OperationProgress:
             if self.files_total is not None and self.files_done<self.files_total:percent=min(percent,99.0)
         detail=getattr(self.callback,'detail',None)
         if callable(detail):
-            detail(dict(operation=self.operation,stage=self.STAGES[self.stage],stage_id=self.stage,message=self.message,
+            detail(dict(operation=self.operation,stage=tr(self.STAGES[self.stage]),stage_id=self.stage,message=self.message,
                         files_done=self.files_done,files_total=self.files_total,
                         bytes_done=self.bytes_done,bytes_total=self.bytes_total,
                         elapsed_seconds=elapsed,speed_bytes_per_second=speed,
@@ -122,7 +117,7 @@ def _walk(root):
 def _item(path,obj=None,digest=''):
     path=Path(path).resolve(); st=path.stat(); obj=obj or {}
     stamp=obj.get('mtime') or dt.datetime.fromtimestamp(st.st_mtime).isoformat()
-    album='Версии с правками' if 'mutations' in {p.casefold() for p in path.parts} else str(stamp)[:7]
+    album=tr('Версии с правками') if 'mutations' in {p.casefold() for p in path.parts} else str(stamp)[:7]
     return dict(id=str(path),path=str(path),name=path.name,size=st.st_size,
                 kind='video' if path.suffix.lower() in VIDEOS else 'photo',date=str(stamp),
                 album=album,source='archive',obj=obj,sha256=digest)
@@ -177,7 +172,7 @@ def get_thumb(path,cache_dir):
             stream=video.streams.video[0]
             for frame in video.decode(stream):
                 image=frame.to_image(); break
-            else:raise ValueError('В видео нет доступного кадра')
+            else:raise ValueError(tr('В видео нет доступного кадра'))
     else:
         if path.suffix.lower() in {'.heic','.heif','.avif'}:
             import pillow_heif
@@ -191,7 +186,7 @@ def get_thumb(path,cache_dir):
     return str(target)
 
 def scan_duplicates(roots,progress=lambda message:None,cancel=None):
-    metrics=_OperationProgress(progress,'scan'); metrics.set_stage('enumerate','Составление списка фото и видео…')
+    metrics=_OperationProgress(progress,'scan'); metrics.set_stage('enumerate',tr('Составление списка фото и видео…'))
     sizes=collections.defaultdict(list); seen=set(); enumerated=0
     for root in roots:
         for path in _walk(root):
@@ -203,20 +198,20 @@ def scan_duplicates(roots,progress=lambda message:None,cancel=None):
                 size=path.stat().st_size
                 if size:sizes[size].append(path)
             except OSError:continue
-            enumerated+=1; metrics.message=f'Найдено файлов: {enumerated}'; metrics.emit()
+            enumerated+=1; metrics.message=tf('Найдено файлов: {0}', f'{enumerated}'); metrics.emit()
     candidates=[(size,paths) for size,paths in sizes.items() if len(paths)>1]
     total=sum(len(paths) for size,paths in candidates); index=0; groups=[]
     metrics.files_total=total; metrics.bytes_total=sum(size*len(paths) for size,paths in candidates)
-    metrics.set_stage('hash','Проверка файлов одинакового размера…')
+    metrics.set_stage('hash',tr('Проверка файлов одинакового размера…'))
     for size,paths in candidates:
         hashes=collections.defaultdict(list)
         for path in paths:
             _check(cancel); index+=1
-            metrics.set_stage('hash',f'Проверка содержимого: {index} из {total} · {path.name}')
+            metrics.set_stage('hash',tf('Проверка содержимого: {0} из {1} · {2}', f'{index}', f'{total}', f'{path.name}'))
             before=_sig(path)
-            if before[0]!=size:raise OSError('Файл изменился после составления списка: '+str(path))
+            if before[0]!=size:raise OSError(tr('Файл изменился после составления списка: ')+str(path))
             digest=_sha(path,cancel,metrics.add_bytes)
-            if _sig(path)!=before:raise OSError('Файл изменился во время проверки: '+str(path))
+            if _sig(path)!=before:raise OSError(tr('Файл изменился во время проверки: ')+str(path))
             hashes[digest].append(dict(path=str(path),size=size,sha256=digest))
             metrics.file_complete()
         for group in hashes.values():
@@ -224,7 +219,7 @@ def scan_duplicates(roots,progress=lambda message:None,cancel=None):
                 # Stable, manifest-backed AFC paths always become the keeper.
                 group.sort(key=lambda row:(not _protected(row['path']),str(row['path']).casefold()))
                 groups.append(group)
-    metrics.complete(f'Проверка завершена. Найдено групп дубликатов: {len(groups)}')
+    metrics.complete(tf('Проверка завершена. Найдено групп дубликатов: {0}', f'{len(groups)}'))
     return sorted(groups,key=lambda group:group[0]['size']*(len(group)-1),reverse=True)
 
 _COLLECTION_PROTECTION_CACHE={}
@@ -259,16 +254,16 @@ def _protected(path):
 
 def quarantine_duplicates(groups,destination,progress=lambda message:None,cancel=None,*,direct=False):
     root=Path(destination).resolve()
-    if _protected(root):raise ValueError('Для дубликатов выберите папку вне защищённого архива AFC или общей медиатеки.')
+    if _protected(root):raise ValueError(tr('Для дубликатов выберите папку вне защищённого архива AFC или общей медиатеки.'))
     root.mkdir(parents=True,exist_ok=True)
-    if _reparse(root):raise ValueError('Папка карантина не должна быть ссылкой')
+    if _reparse(root):raise ValueError(tr('Папка карантина не должна быть ссылкой'))
     stamp=dt.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8]
     quarantine=root/('Дубли_'+stamp) if direct else root/'_duplicates'/stamp
-    if quarantine.parent.exists() and _reparse(quarantine.parent):raise ValueError('Папка карантина не должна быть ссылкой')
+    if quarantine.parent.exists() and _reparse(quarantine.parent):raise ValueError(tr('Папка карантина не должна быть ссылкой'))
     quarantine.mkdir(parents=True,exist_ok=False)
     journal=dict(created=time.time(),root=str(root),moves=[],skipped=[])
     journal_path=quarantine/'restore.json'; _json(journal_path,journal)
-    metrics=_OperationProgress(progress,'quarantine'); metrics.set_stage('enumerate','Подготовка дубликатов к перемещению…')
+    metrics=_OperationProgress(progress,'quarantine'); metrics.set_stage('enumerate',tr('Подготовка дубликатов к перемещению…'))
     planned=[]; seen_sources=set()
     for group in groups:
         _check(cancel)
@@ -278,56 +273,56 @@ def quarantine_duplicates(groups,destination,progress=lambda message:None,cancel
         for candidate in group[1:]:
             _check(cancel); source=Path(candidate['path'])
             if _reparse(source):
-                journal['skipped'].append(dict(path=str(source),reason='Ссылка')); continue
+                journal['skipped'].append(dict(path=str(source),reason=tr('Ссылка'))); continue
             source=source.resolve()
             if source==keeper or _protected(source):
-                journal['skipped'].append(dict(path=str(source),reason='Проверенный архив сохраняется')); continue
+                journal['skipped'].append(dict(path=str(source),reason=tr('Проверенный архив сохраняется'))); continue
             identity=os.path.normcase(str(source))
             if identity in seen_sources:
-                journal['skipped'].append(dict(path=str(source),reason='Файл уже включён в список')); continue
+                journal['skipped'].append(dict(path=str(source),reason=tr('Файл уже включён в список'))); continue
             seen_sources.add(identity)
             signature=_sig(source)
             planned.append((source,keeper,expected,signature))
-            metrics.message=f'Подготовлено дубликатов: {len(planned)}'; metrics.emit()
+            metrics.message=tf('Подготовлено дубликатов: {0}', f'{len(planned)}'); metrics.emit()
     metrics.files_total=len(planned); metrics.bytes_total=sum(row[3][0]*5 for row in planned)
     _json(journal_path,journal)
     moved=0; total=0
     for source,keeper,expected,planned_signature in planned:
         _check(cancel)
         signature=_sig(source); keeper_signature=_sig(keeper)
-        if signature!=planned_signature:raise OSError('Файл изменился после составления списка: '+str(source))
-        metrics.set_stage('verify_source','Проверка исходного дубликата: '+source.name)
+        if signature!=planned_signature:raise OSError(tr('Файл изменился после составления списка: ')+str(source))
+        metrics.set_stage('verify_source',tr('Проверка исходного дубликата: ')+source.name)
         if _sha(source,cancel,metrics.add_bytes)!=expected:
-            raise OSError('Содержимое изменилось; файл оставлен: '+str(source))
-        metrics.set_stage('verify_keeper','Проверка основной копии: '+keeper.name)
+            raise OSError(tr('Содержимое изменилось; файл оставлен: ')+str(source))
+        metrics.set_stage('verify_keeper',tr('Проверка основной копии: ')+keeper.name)
         if _sha(keeper,cancel,metrics.add_bytes)!=expected:
-            raise OSError('Содержимое изменилось; файл оставлен: '+str(source))
-        if signature!=_sig(source) or keeper_signature!=_sig(keeper):raise OSError('Файл изменился во время проверки')
+            raise OSError(tr('Содержимое изменилось; файл оставлен: ')+str(source))
+        if signature!=_sig(source) or keeper_signature!=_sig(keeper):raise OSError(tr('Файл изменился во время проверки'))
         target=quarantine/(uuid.uuid4().hex[:12]+'_'+source.name)
         entry=dict(source=str(source),destination=str(target),keeper=str(keeper),sha256=expected,size=signature[0],state='planned')
         journal['moves'].append(entry); _json(journal_path,journal)
         # copy+verify+unlink also handles cross-volume moves with no source loss on errors.
-        metrics.set_stage('copy','Копирование дубликата: '+source.name)
+        metrics.set_stage('copy',tr('Копирование дубликата: ')+source.name)
         with source.open('rb') as src,target.open('xb') as out:
             while True:
                 _check(cancel); block=src.read(4*1024*1024)
                 if not block:break
                 out.write(block); metrics.add_bytes(len(block))
             out.flush(); os.fsync(out.fileno())
-        metrics.set_stage('verify_target','Проверка записанной копии: '+source.name)
+        metrics.set_stage('verify_target',tr('Проверка записанной копии: ')+source.name)
         if _sha(target,cancel,metrics.add_bytes)!=expected or _sig(source)!=signature:
-            raise OSError('Копия карантина не прошла проверку; оригинал сохранён')
-        metrics.set_stage('reverify_keeper','Повторная проверка основной копии: '+keeper.name)
+            raise OSError(tr('Копия карантина не прошла проверку; оригинал сохранён'))
+        metrics.set_stage('reverify_keeper',tr('Повторная проверка основной копии: ')+keeper.name)
         if _sha(keeper,cancel,metrics.add_bytes)!=expected or _sig(keeper)!=keeper_signature:
-            raise OSError('Основная копия изменилась; оригинал сохранён')
+            raise OSError(tr('Основная копия изменилась; оригинал сохранён'))
         _check(cancel)
         shutil.copystat(source,target)
-        metrics.set_stage('commit','Завершение перемещения: '+source.name)
+        metrics.set_stage('commit',tr('Завершение перемещения: ')+source.name)
         _check(cancel)
         source.unlink(); entry['state']='moved'; _json(journal_path,journal)
         moved+=1; total+=signature[0]; metrics.file_complete()
     journal.update(finished=time.time(),moved_files=moved,moved_bytes=total); _json(journal_path,journal)
-    metrics.complete(f'Перемещение завершено: {moved} файлов')
+    metrics.complete(tf('Перемещение завершено: {0} файлов', f'{moved}'))
     return dict(files=moved,bytes=total,skipped=len(journal['skipped']),journal=str(journal_path),destination=str(quarantine))
 
 def restore_duplicates(journal_path,progress=lambda message:None,cancel=None):
@@ -335,7 +330,7 @@ def restore_duplicates(journal_path,progress=lambda message:None,cancel=None):
     journal_path=Path(journal_path).resolve()
     journal=json.loads(journal_path.read_text(encoding='utf-8'))
     quarantine=journal_path.parent
-    metrics=_OperationProgress(progress,'restore'); metrics.set_stage('enumerate','Подготовка восстановления файлов…')
+    metrics=_OperationProgress(progress,'restore'); metrics.set_stage('enumerate',tr('Подготовка восстановления файлов…'))
     planned=[entry for entry in journal.get('moves',[]) if entry.get('state') in {'moved','restoring'}]
     metrics.files_total=len(planned); metrics.bytes_total=sum(entry['size']*4 for entry in planned)
     restored=0; total=0
@@ -343,25 +338,25 @@ def restore_duplicates(journal_path,progress=lambda message:None,cancel=None):
         _check(cancel)
         quarantined=Path(entry['destination']).resolve(); source=Path(entry['source']); keeper=Path(entry['keeper']).resolve()
         if not quarantined.is_relative_to(quarantine) or quarantined==journal_path:
-            raise ValueError('Неверный путь файла в журнале карантина')
-        if source.exists() or source.is_symlink():raise FileExistsError('Путь уже занят: '+str(source))
-        if _reparse(quarantined):raise ValueError('Файл карантина не должен быть ссылкой')
+            raise ValueError(tr('Неверный путь файла в журнале карантина'))
+        if source.exists() or source.is_symlink():raise FileExistsError(tr('Путь уже занят: ')+str(source))
+        if _reparse(quarantined):raise ValueError(tr('Файл карантина не должен быть ссылкой'))
         signature=_sig(quarantined); keeper_signature=_sig(keeper); expected=entry['sha256']
-        metrics.set_stage('verify_quarantine','Проверка файла карантина: '+source.name)
+        metrics.set_stage('verify_quarantine',tr('Проверка файла карантина: ')+source.name)
         if signature[0]!=entry['size'] or _sha(quarantined,cancel,metrics.add_bytes)!=expected:
-            raise OSError('Контрольная сумма изменилась; восстановление остановлено')
-        metrics.set_stage('verify_keeper','Проверка основной копии: '+keeper.name)
+            raise OSError(tr('Контрольная сумма изменилась; восстановление остановлено'))
+        metrics.set_stage('verify_keeper',tr('Проверка основной копии: ')+keeper.name)
         if _sha(keeper,cancel,metrics.add_bytes)!=expected:
-            raise OSError('Контрольная сумма изменилась; восстановление остановлено')
-        if signature!=_sig(quarantined) or keeper_signature!=_sig(keeper):raise OSError('Файл изменился во время проверки')
+            raise OSError(tr('Контрольная сумма изменилась; восстановление остановлено'))
+        if signature!=_sig(quarantined) or keeper_signature!=_sig(keeper):raise OSError(tr('Файл изменился во время проверки'))
         source.parent.mkdir(parents=True,exist_ok=True)
         # Reject redirected restoration paths, including a junction in any parent.
         if any(_reparse(parent) for parent in (source.parent,*source.parents) if parent.exists()):
-            raise ValueError('Восстановление через ссылку не разрешено')
+            raise ValueError(tr('Восстановление через ссылку не разрешено'))
         entry['state']='restoring'; _json(journal_path,journal)
         created=False
         try:
-            metrics.set_stage('restore_copy','Восстановление файла: '+source.name)
+            metrics.set_stage('restore_copy',tr('Восстановление файла: ')+source.name)
             with quarantined.open('rb') as src,source.open('xb') as out:
                 created=True
                 while True:
@@ -369,20 +364,20 @@ def restore_duplicates(journal_path,progress=lambda message:None,cancel=None):
                     if not chunk:break
                     out.write(chunk); metrics.add_bytes(len(chunk))
                 out.flush(); os.fsync(out.fileno())
-            metrics.set_stage('verify_restored','Проверка восстановленного файла: '+source.name)
+            metrics.set_stage('verify_restored',tr('Проверка восстановленного файла: ')+source.name)
             if _sha(source,cancel,metrics.add_bytes)!=expected or _sig(quarantined)!=signature:
-                raise OSError('Восстановленный файл не прошёл проверку')
+                raise OSError(tr('Восстановленный файл не прошёл проверку'))
             shutil.copystat(quarantined,source)
         except BaseException:
             if created and source.exists():source.unlink()
             entry['state']='moved'; _json(journal_path,journal)
             raise
-        metrics.set_stage('commit','Сохранение результата: '+source.name)
+        metrics.set_stage('commit',tr('Сохранение результата: ')+source.name)
         entry['state']='restored'; entry['restored_at']=time.time(); _json(journal_path,journal)
         # Keep the quarantine copy until a separate explicit cleanup operation.
         restored+=1; total+=entry['size']; metrics.file_complete()
     journal['last_restored_at']=time.time(); _json(journal_path,journal)
-    metrics.complete(f'Восстановление завершено: {restored} файлов')
+    metrics.complete(tf('Восстановление завершено: {0} файлов', f'{restored}'))
     return dict(files=restored,bytes=total,journal=str(journal_path),destination=str(Path(journal['root']).resolve()))
 
 def read_photo_albums(database_path):
@@ -392,11 +387,11 @@ def read_photo_albums(database_path):
     def quote(identifier):return '"'+identifier.replace('"','""')+'"'
     with contextlib.closing(sqlite3.connect(database_path.as_uri()+'?mode=ro',uri=True,timeout=3)) as db:
         tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not {'ZASSET','ZGENERICALBUM'}<=tables:raise ValueError('Неизвестная структура базы альбомов Фото')
+        if not {'ZASSET','ZGENERICALBUM'}<=tables:raise ValueError(tr('Неизвестная структура базы альбомов Фото'))
         asset_columns={row[1] for row in db.execute('PRAGMA table_info(ZASSET)')}
         album_columns={row[1] for row in db.execute('PRAGMA table_info(ZGENERICALBUM)')}
         if not {'Z_PK','ZDIRECTORY','ZFILENAME'}<=asset_columns or not {'Z_PK','ZTITLE'}<=album_columns:
-            raise ValueError('База Фото не содержит полей альбомов и файлов')
+            raise ValueError(tr('База Фото не содержит полей альбомов и файлов'))
         relations=[]
         for table in sorted(tables):
             if not re.fullmatch(r'Z_\d+ASSETS',table):continue
@@ -404,7 +399,7 @@ def read_photo_albums(database_path):
             albums=[column for column in columns if re.fullmatch(r'Z_\d+ALBUMS',column)]
             assets=[column for column in columns if re.fullmatch(r'Z_\d+ASSETS',column)]
             if len(albums)==len(assets)==1:relations.append((table,albums[0],assets[0]))
-        if not relations:raise ValueError('Не найдена таблица состава альбомов Фото')
+        if not relations:raise ValueError(tr('Не найдена таблица состава альбомов Фото'))
         albums={}
         for table,album_column,asset_column in relations:
             where=["g.ZTITLE IS NOT NULL","TRIM(g.ZTITLE)<>''"]
@@ -424,8 +419,8 @@ def read_photo_albums(database_path):
 
 def verified_copy(items,target,progress=lambda message:None,cancel=None):
     target=Path(target).resolve(); target.mkdir(parents=True,exist_ok=True)
-    if _reparse(target):raise ValueError('Папка назначения не должна быть ссылкой')
-    metrics=_OperationProgress(progress,'copy'); metrics.set_stage('enumerate','Подготовка копирования файлов…')
+    if _reparse(target):raise ValueError(tr('Папка назначения не должна быть ссылкой'))
+    metrics=_OperationProgress(progress,'copy'); metrics.set_stage('enumerate',tr('Подготовка копирования файлов…'))
     planned=[]
     for item in items:
         _check(cancel); source=Path(item['path']).resolve()
@@ -436,12 +431,12 @@ def verified_copy(items,target,progress=lambda message:None,cancel=None):
     for index,(source,planned_signature) in enumerate(planned,1):
         _check(cancel)
         before=_sig(source)
-        if before!=planned_signature:raise OSError('Файл изменился после составления списка: '+str(source))
-        metrics.set_stage('copy',f'Копирование: {index} из {len(planned)} · {source.name}')
+        if before!=planned_signature:raise OSError(tr('Файл изменился после составления списка: ')+str(source))
+        metrics.set_stage('copy',tf('Копирование: {0} из {1} · {2}', f'{index}', f'{len(planned)}', f'{source.name}'))
         # A stable short path identifier keeps distinct IMG_0001 files from colliding.
         suffix=hashlib.sha256(str(source).encode()).hexdigest()[:10]
         destination=target/(source.stem+'_'+suffix+source.suffix)
-        if destination.resolve()==source:raise ValueError('Папка назначения совпадает с источником')
+        if destination.resolve()==source:raise ValueError(tr('Папка назначения совпадает с источником'))
         if destination.exists():destination=destination.with_name(destination.stem+'_'+uuid.uuid4().hex[:8]+destination.suffix)
         temporary=target/('.'+uuid.uuid4().hex+'.part')
         try:
@@ -452,8 +447,8 @@ def verified_copy(items,target,progress=lambda message:None,cancel=None):
                     if not block:break
                     out.write(block); digest.update(block); metrics.add_bytes(len(block))
                 out.flush(); os.fsync(out.fileno())
-            metrics.set_stage('verify_target','Проверка записанной копии: '+source.name)
-            if before!=_sig(source) or temporary.stat().st_size!=before[0] or _sha(temporary,cancel,metrics.add_bytes)!=digest.hexdigest():raise OSError('Копия не прошла проверку')
+            metrics.set_stage('verify_target',tr('Проверка записанной копии: ')+source.name)
+            if before!=_sig(source) or temporary.stat().st_size!=before[0] or _sha(temporary,cancel,metrics.add_bytes)!=digest.hexdigest():raise OSError(tr('Копия не прошла проверку'))
             shutil.copystat(source,temporary)
             # rename() on Windows rejects an unexpected competing file instead of replacing it.
             if destination.exists():raise FileExistsError(str(destination))
@@ -464,7 +459,7 @@ def verified_copy(items,target,progress=lambda message:None,cancel=None):
             if temporary.exists():temporary.unlink()
     report=dict(files=len(results),bytes=total,destination=str(target),items=results,finished=time.time())
     _json(target/('copy-report-'+uuid.uuid4().hex[:8]+'.json'),report)
-    metrics.complete(f'Копирование завершено: {len(results)} файлов')
+    metrics.complete(tf('Копирование завершено: {0} файлов', f'{len(results)}'))
     return report
 
 def convert_videos(items,target,progress=lambda message:None,cancel=None):
@@ -475,7 +470,7 @@ def convert_videos(items,target,progress=lambda message:None,cancel=None):
     for index,item in enumerate(videos,1):
         _check(cancel); source=Path(item['path']).resolve(); before=_sig(source)
         destination=target/(source.stem+'_'+uuid.uuid4().hex[:8]+'.mp4')
-        progress(f'Конвертация: {index} из {len(videos)} · {source.name}')
+        progress(tf('Конвертация: {0} из {1} · {2}', f'{index}', f'{len(videos)}', f'{source.name}'))
         args=[executable,'-hide_banner','-loglevel','error','-n','-i',str(source),'-map','0:v:0','-map','0:a?','-map_metadata','0','-c:v','libx264','-preset','fast','-crf','20','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',str(destination)]
         # A file avoids pipe deadlock and retains actionable diagnostics without a console window.
         log=target/('.convert-'+uuid.uuid4().hex+'.log')
@@ -490,9 +485,9 @@ def convert_videos(items,target,progress=lambda message:None,cancel=None):
                     try:process.wait(timeout=5)
                     except subprocess.TimeoutExpired:process.kill(); process.wait()
                     raise
-            if process.returncode!=0:raise OSError(log.read_text(encoding='utf-8',errors='replace')[-2500:] or 'FFmpeg не завершил конвертацию')
-            if before!=_sig(source):raise OSError('Исходный файл изменился')
-            if not destination.exists() or not destination.stat().st_size:raise OSError('Пустой результат конвертации')
+            if process.returncode!=0:raise OSError(log.read_text(encoding='utf-8',errors='replace')[-2500:] or tr('FFmpeg не завершил конвертацию'))
+            if before!=_sig(source):raise OSError(tr('Исходный файл изменился'))
+            if not destination.exists() or not destination.stat().st_size:raise OSError(tr('Пустой результат конвертации'))
             results.append(dict(source=str(source),destination=str(destination),size=destination.stat().st_size))
         except BaseException:
             if destination.exists():destination.unlink()
@@ -505,8 +500,8 @@ class PhoneShare:
     """Explicit, token-protected LAN sharing of only the selected local files."""
     def __init__(self,items):
         self.items=[dict(item,path=str(Path(item['path']).resolve())) for item in items]
-        if not self.items:raise ValueError('Сначала выберите файлы')
-        if any(not Path(item['path']).is_file() for item in self.items):raise FileNotFoundError('Выбранный файл не найден')
+        if not self.items:raise ValueError(tr('Сначала выберите файлы'))
+        if any(not Path(item['path']).is_file() for item in self.items):raise FileNotFoundError(tr('Выбранный файл не найден'))
         self.token=secrets.token_urlsafe(24); self.server=None; self.thread=None; self.url=''
         self.stopped=threading.Event(); self._connections=set(); self._connection_lock=threading.Lock()
     def start(self):
@@ -543,8 +538,12 @@ class PhoneShare:
                         url=f'/{owner.token}/file/{index}'
                         tag='video controls preload="none"' if Path(item['path']).suffix.lower() in VIDEOS else 'img loading="lazy"'
                         end='</video>' if tag.startswith('video') else ''
-                        cards.append(f'<article><{tag} src="{url}">{end}<p>{html.escape(Path(item["path"]).name)}</p><a href="{url}?download=1">Скачать оригинал</a></article>')
-                    body=('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>iPhone Transfer</title><style>body{font:16px system-ui;background:#f2f6fd;color:#102039;margin:24px}h1{font-size:26px}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px}article{background:white;padding:12px;border-radius:16px;overflow:hidden}img,video{width:100%;height:180px;object-fit:contain}a{display:block;padding:12px;background:#0068ff;color:white;border-radius:10px;text-align:center;text-decoration:none}p{overflow-wrap:anywhere}</style><h1>Фото и видео с компьютера</h1><p>Для сохранения в «Фото» откройте файл и выберите «Поделиться → Сохранить изображение / видео». HEIC и RAW могут скачиваться через «Файлы». Оригиналы не изменяются.</p><main>'+''.join(cards)+'</main></html>').encode()
+                        cards.append(f'<article><{tag} src="{url}">{end}<p>{html.escape(Path(item["path"]).name)}</p><a href="{url}?download=1">'+html.escape(tr('Скачать оригинал'))+'</a></article>')
+                    from i18n import current_language,languages
+                    language=current_language();direction='rtl' if next(item['rtl'] for item in languages() if item['code']==language) else 'ltr'
+                    heading=html.escape(tr('Фото и видео с компьютера'))
+                    instructions=html.escape(tr('Для сохранения в «Фото» откройте файл и выберите «Поделиться → Сохранить изображение / видео». HEIC и RAW могут скачиваться через «Файлы». Оригиналы не изменяются.'))
+                    body=('<!doctype html><html lang="'+language+'" dir="'+direction+'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>iPhone Transfer</title><style>body{font:16px system-ui;background:#f2f6fd;color:#102039;margin:24px}h1{font-size:26px}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px}article{background:white;padding:12px;border-radius:16px;overflow:hidden}img,video{width:100%;height:180px;object-fit:contain}a{display:block;padding:12px;background:#0068ff;color:white;border-radius:10px;text-align:center;text-decoration:none}p{overflow-wrap:anywhere}</style><h1>'+heading+'</h1><p>'+instructions+'</p><main>'+''.join(cards)+'</main></html>').encode()
                     self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(body))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers()
                     if not head:self.wfile.write(body)
                     return

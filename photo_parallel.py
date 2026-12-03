@@ -1,4 +1,5 @@
 """Bounded parallel photo export; every file uses the original verified service."""
+from i18n import tr, tf
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
@@ -10,12 +11,12 @@ from photo_export import export_photos, _Journal, _lock, _safe_destination, LIMI
 from media_services import PHOTOS, _check, _json, CancelledError
 
 def export_photos_parallel(items,target,format='jpeg',quality=98,progress=lambda message:None,cancel=None,*,source_roots=None,workers=4):
-    if not isinstance(workers,int) or isinstance(workers,bool) or not 1<=workers<=4:raise ValueError('Число обработчиков должно быть от 1 до 4')
+    if not isinstance(workers,int) or isinstance(workers,bool) or not 1<=workers<=4:raise ValueError(tr('Число обработчиков должно быть от 1 до 4'))
     if workers==1:return export_photos(items,target,format,quality,progress,cancel,source_roots=source_roots)
     format=str(format).upper()
     if format=='JPG':format='JPEG'
-    if format not in {'JPEG','PNG'}:raise ValueError('Выберите JPEG или PNG')
-    if not isinstance(quality,int) or isinstance(quality,bool) or not 95<=quality<=100:raise ValueError('Качество должно быть от 95 до 100')
+    if format not in {'JPEG','PNG'}:raise ValueError(tr('Выберите JPEG или PNG'))
+    if not isinstance(quality,int) or isinstance(quality,bool) or not 95<=quality<=100:raise ValueError(tr('Качество должно быть от 95 до 100'))
     selected=[];seen=set();skipped=0
     for item in items:
         _check(cancel);path=Path(item['path'] if isinstance(item,dict) else item).resolve()
@@ -24,16 +25,16 @@ def export_photos_parallel(items,target,format='jpeg',quality=98,progress=lambda
         if key not in seen:
             if not path.is_file():raise FileNotFoundError(str(path))
             selected.append(path);seen.add(key)
-    if not selected:raise ValueError('Нет фотографий для экспорта')
+    if not selected:raise ValueError(tr('Нет фотографий для экспорта'))
     target=_safe_destination(target,selected,source_roots);target.mkdir(parents=True,exist_ok=True)
     metadata=target/'_photo_export'
     from media_services import _reparse
-    if metadata.exists() and _reparse(metadata):raise ValueError('Папка журнала не должна быть ссылкой')
+    if metadata.exists() and _reparse(metadata):raise ValueError(tr('Папка журнала не должна быть ссылкой'))
     metadata.mkdir(exist_ok=True)
     options=dict(format=format,quality=quality if format=='JPEG' else None,subsampling='4:4:4' if format=='JPEG' else None,compatible_originals='copy',jpeg_alpha_background='white')
     name='jpeg-q'+str(quality) if format=='JPEG' else 'png'
     master_path=metadata/(name+'.json')
-    initial=dict(version=1,target=str(target),options=options,created=time.time(),limitations=LIMITATIONS,items={})
+    initial=dict(version=1,target=str(target),options=options,created=time.time(),limitations=[tr(item) for item in LIMITATIONS],items={})
     groups=[[] for _ in range(workers)]
     for path in selected:
         identifier=hashlib.sha256(os.path.normcase(str(path)).encode()).hexdigest()
@@ -67,13 +68,13 @@ def export_photos_parallel(items,target,format='jpeg',quality=98,progress=lambda
     reports=[];failure=None
     with _lock(metadata/'worker.lock'):
         master=_Journal(master_path,initial)
-        if master.data.get('version')!=1 or master.data.get('options')!=options or master.data.get('target')!=str(target):raise ValueError('Журнал относится к другому заданию')
+        if master.data.get('version')!=1 or master.data.get('options')!=options or master.data.get('target')!=str(target):raise ValueError(tr('Журнал относится к другому заданию'))
         partition_paths={}
         for index in active:
             path=metadata/(name+'-part'+str(index)+'.json');partition_paths[index]=path
             with _lock(metadata/('worker-part'+str(index)+'.lock')):
                 part=_Journal(path,json.loads(json.dumps(initial)))
-                if part.data.get('version')!=1 or part.data.get('options')!=options or part.data.get('target')!=str(target):raise ValueError('Часть журнала относится к другому заданию')
+                if part.data.get('version')!=1 or part.data.get('options')!=options or part.data.get('target')!=str(target):raise ValueError(tr('Часть журнала относится к другому заданию'))
                 for source in groups[index]:
                     identifier=hashlib.sha256(os.path.normcase(str(source)).encode()).hexdigest()
                     original=master.data['items'].get(identifier);existing=part.data['items'].get(identifier)
@@ -109,7 +110,7 @@ def export_photos_parallel(items,target,format='jpeg',quality=98,progress=lambda
                 resumed_files=sum(r['resumed_files'] for r in reports),failed_files=sum(r['failed_files'] for r in reports),
                 skipped_nonphotos=skipped,bytes=sum(r['bytes'] for r in reports),destination=str(target),
                 journal=str(master_path),manifest=str(master_path),failures=[item for r in reports for item in r['failures']],
-                warnings=list(dict.fromkeys(item for r in reports for item in r['warnings'])),limitations=LIMITATIONS,originals_preserved=True)
+                warnings=list(dict.fromkeys(item for r in reports for item in r['warnings'])),limitations=[tr(item) for item in LIMITATIONS],originals_preserved=True)
     receiver=getattr(progress,'detail',None)
-    if callable(receiver):receiver(dict(operation='photo_export',stage='Завершено' if result['status']=='complete' else 'Завершено с ошибками',message='Фото экспортированы и проверены.',files_done=result['files'],files_total=len(selected),failed_files=result['failed_files'],bytes_done=sum(e.get('bytes_done',0) for e in latest.values()),bytes_total=None,elapsed_seconds=time.monotonic()-started,speed_bytes_per_second=0,eta_seconds=0 if result['status']=='complete' else None,percent=100. if result['status']=='complete' else min(99.,100.*result['files']/len(selected))))
+    if callable(receiver):receiver(dict(operation='photo_export',stage=tr('Завершено') if result['status']=='complete' else tr('Завершено с ошибками'),message=tr('Фото экспортированы и проверены.'),files_done=result['files'],files_total=len(selected),failed_files=result['failed_files'],bytes_done=sum(e.get('bytes_done',0) for e in latest.values()),bytes_total=None,elapsed_seconds=time.monotonic()-started,speed_bytes_per_second=0,eta_seconds=0 if result['status']=='complete' else None,percent=100. if result['status']=='complete' else min(99.,100.*result['files']/len(selected))))
     return result

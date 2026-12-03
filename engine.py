@@ -1,4 +1,5 @@
 """Resumable USB media transfer. No phone deletion without a verified local copy."""
+from i18n import tr, tf
 import asyncio
 import contextlib
 import ctypes
@@ -99,13 +100,13 @@ def extend_selection_with_families(chosen, additions, protected, limit):
         removed=groups.pop(family)
         total-=sum(obj['size'] for obj in removed)
     if limit and total>limit:
-        raise IOError('Все одинаковые оригиналы не помещаются в лимит; удаление остановлено')
+        raise IOError(tr('Все одинаковые оригиналы не помещаются в лимит; удаление остановлено'))
     return [obj for family in sorted(groups) for obj in groups[family]]
 
 def apple_identity(shell_path):
     match=re.search(r'usb#(vid_05ac[^#]*)#([^#]+)',shell_path,re.I)
     if not match:
-        raise ValueError('Не удалось определить USB-устройство Apple')
+        raise ValueError(tr('Не удалось определить USB-устройство Apple'))
     hardware,instance=match.groups()
     if '&mi_' not in hardware.lower():
         return instance.lower()
@@ -126,7 +127,7 @@ def apple_identity(shell_path):
             if cfg.CM_Get_Parent(ctypes.byref(parent),node,0)!=0:
                 break
             node=parent
-    raise ValueError('Не удалось проверить серийный номер родительского USB-устройства')
+    raise ValueError(tr('Не удалось проверить серийный номер родительского USB-устройства'))
 
 class WPD:
     name = 'wpd'
@@ -138,23 +139,23 @@ class WPD:
         self.shell = win32com.client.Dispatch('Shell.Application')
         phones = [x for x in self.shell.NameSpace(17).Items() if x.Name == 'Apple iPhone']
         if len(phones) != 1:
-            raise ConnectionError('Подключите один iPhone по USB и разблокируйте его')
+            raise ConnectionError(tr('Подключите один iPhone по USB и разблокируйте его'))
         self.phone = phones[0]
         self.identity = apple_identity(self.phone.Path)
         if expected and self.identity.replace('-','') != expected.replace('-','').lower():
-            raise RuntimeError('Подключён другой iPhone; перенос остановлен')
+            raise RuntimeError(tr('Подключён другой iPhone; перенос остановлен'))
         storages = list(self.phone.GetFolder.Items())
         if not storages:
-            raise ConnectionError('Разблокируйте iPhone и разрешите доступ к фото')
+            raise ConnectionError(tr('Разблокируйте iPhone и разрешите доступ к фото'))
         self.storage = storages[0]
         self.folders = {x.Name: x for x in self.storage.GetFolder.Items() if x.IsFolder}
         if not self.folders:
-            raise ConnectionError('iPhone не отдаёт файлы. Разблокируйте его и разрешите доступ')
+            raise ConnectionError(tr('iPhone не отдаёт файлы. Разблокируйте его и разрешите доступ'))
 
     async def inventory(self, progress):
         objects = []
         for name, folder in sorted(self.folders.items()):
-            progress('Список файлов: ' + name)
+            progress(tr('Список файлов: ') + name)
             if hasattr(self,'keepalive'):
                 await self.keepalive()
             entries = list(folder.GetFolder.Items())
@@ -165,7 +166,7 @@ class WPD:
                 objects.append(dict(path=name+'/'+entry.Name, name=entry.Name, size=size,
                                     identity=entry.Path, folder=name))
                 if len(objects) % 100 == 0:
-                    progress('Найдено файлов: ' + str(len(objects)))
+                    progress(tr('Найдено файлов: ') + str(len(objects)))
                     if hasattr(self,'keepalive'):
                         await self.keepalive()
         return objects
@@ -173,15 +174,15 @@ class WPD:
     def find(self, obj, refresh=False):
         folder = self.folders.get(obj['folder'])
         if folder is None:
-            raise ConnectionError('Папка iPhone недоступна')
+            raise ConnectionError(tr('Папка iPhone недоступна'))
         item = folder.GetFolder.ParseName(obj['name'])
         if item is None:
             raise FileNotFoundError(obj['path'])
         if int(item.ExtendedProperty('System.Size') or 0) != obj['size']:
-            raise ValueError('Изменились идентификатор или размер исходного файла')
+            raise ValueError(tr('Изменились идентификатор или размер исходного файла'))
         if item.Path != obj['identity']:
             if not refresh:
-                raise ValueError('Изменился идентификатор после контрольного чтения')
+                raise ValueError(tr('Изменился идентификатор после контрольного чтения'))
             obj['identity']=item.Path
         return item
 
@@ -203,13 +204,13 @@ class WPD:
                     break
                 total += len(data)
                 if total > obj['size']:
-                    raise IOError('Поток iPhone не соответствует размеру выбранного файла')
+                    raise IOError(tr('Поток iPhone не соответствует размеру выбранного файла'))
                 digest.update(data)
                 if output:
                     output.write(data)
                 progress(total)
             if total != obj['size']:
-                raise IOError(f'Неполный файл: {total} из {obj["size"]} байт')
+                raise IOError(tf('Неполный файл: {0} из {1} байт', f'{total}', f"{obj['size']}"))
             return digest.hexdigest()
         finally:
             stream = native = item = None
@@ -227,7 +228,7 @@ class WPD:
         operation.DeleteItem(native, None)
         operation.PerformOperations()
         if operation.GetAnyOperationsAborted():
-            raise IOError('Windows не завершила удаление')
+            raise IOError(tr('Windows не завершила удаление'))
         folder = self.folders[obj['folder']]
         return folder.GetFolder.ParseName(obj['name']) is None
 
@@ -246,7 +247,7 @@ class WPD:
             operation.DeleteItem(native,None)
         operation.PerformOperations()
         if operation.GetAnyOperationsAborted():
-            raise IOError('Windows прервала пакетное удаление')
+            raise IOError(tr('Windows прервала пакетное удаление'))
 
     async def exists(self,obj):
         folder=self.folders.get(obj['folder'])
@@ -270,7 +271,7 @@ class AFC:
             await self.lockdown.close()
         replacement=await type(self).connect(self.identity)
         if replacement is None:
-            raise ConnectionError('Жду повторного подключения iPhone')
+            raise ConnectionError(tr('Жду повторного подключения iPhone'))
         self.afc=replacement.afc
         self.lockdown=replacement.lockdown
 
@@ -300,18 +301,18 @@ class AFC:
             instance.identity = instance.lockdown.udid.lower()
             if expected and instance.identity.replace('-','') != expected.replace('-','').lower():
                 await instance.lockdown.close()
-                raise RuntimeError('Подключён другой iPhone')
+                raise RuntimeError(tr('Подключён другой iPhone'))
             instance.afc = AfcService(instance.lockdown)
             await asyncio.wait_for(instance.afc.connect(), 20)
             return instance
         if not devices:
             return None
         if len(devices) != 1:
-            raise RuntimeError('Подключите только один iPhone')
+            raise RuntimeError(tr('Подключите только один iPhone'))
         instance = cls()
         instance.identity = devices[0].serial.lower()
         if expected and instance.identity.replace('-','') != expected.replace('-','').lower():
-            raise RuntimeError('Подключён другой iPhone')
+            raise RuntimeError(tr('Подключён другой iPhone'))
         instance.lockdown = await asyncio.wait_for(create_using_usbmux(serial=devices[0].serial,
                          connection_type=transport, pair_timeout=20), 30)
         instance.afc = AfcService(instance.lockdown)
@@ -332,7 +333,7 @@ class AFC:
                     objects.append(dict(path=path, name=name, size=int(st['st_size']), identity=path,
                                         folder=str(PurePosixPath(path).parent), mtime=st['st_mtime'].isoformat()))
                     if len(objects) % 100 == 0:
-                        progress('Найдено файлов: '+str(len(objects)))
+                        progress(tr('Найдено файлов: ')+str(len(objects)))
         await walk('/DCIM')
         return await self.enrich_selection(objects, progress)
 
@@ -345,7 +346,7 @@ class AFC:
         for folder in sorted(folders):
             base='/PhotoData/Mutations'+folder
             if not await self.afc.exists(base):continue
-            progress('Проверка отредактированных версий: '+folder)
+            progress(tr('Проверка отредактированных версий: ')+folder)
             for stem in await self.afc.listdir(base):
                 family=(folder,stem.casefold())
                 if family not in families:continue
@@ -368,7 +369,7 @@ class AFC:
     async def read(self, obj, output, progress):
         st = await self.resource_retry(lambda:self.afc.stat(obj['path']))
         if int(st['st_size']) != obj['size'] or st['st_mtime'].isoformat() != obj['mtime']:
-            raise ValueError('Исходный файл изменился')
+            raise ValueError(tr('Исходный файл изменился'))
         handle = await self.resource_retry(lambda:self.afc.fopen(obj['path'], 'r'))
         digest = hashlib.sha256()
         total = 0
@@ -376,7 +377,7 @@ class AFC:
             while total < obj['size']:
                 data = await asyncio.wait_for(self.afc.fread(handle, min(CHUNK, obj['size']-total)), 30)
                 if not data:
-                    raise IOError('Неполный поток AFC')
+                    raise IOError(tr('Неполный поток AFC'))
                 total += len(data)
                 digest.update(data)
                 if output:
@@ -391,7 +392,7 @@ class AFC:
         # checksum service, which exhausted resources on this device.
         digest=await self.read(obj,None,lambda n:getattr(self,'verify_progress',lambda obj,n:None)(obj,n))
         if digest!=file_hash(local_path):
-            raise IOError('Контрольное чтение iPhone не совпало с копией SHA-256')
+            raise IOError(tr('Контрольное чтение iPhone не совпало с копией SHA-256'))
 
     async def windows_exports(self):
         if not hasattr(self,'_wpd'):
@@ -446,14 +447,14 @@ class AFC:
                     # Continue the other resources; the final raw-path audit
                     # still prevents a false completion.
                     return False
-                raise NativeExportUnavailableError('Не найден оригинал с совпадающим SHA-256 в интерфейсе Windows')
+                raise NativeExportUnavailableError(tr('Не найден оригинал с совпадающим SHA-256 в интерфейсе Windows'))
             approved=self.content_groups.get((obj['size'],obj['sha256']),[])
             active=[]
             for source in approved:
                 if await self.exists(source):
                     active.append(source)
             if len(matches)!=len(active):
-                raise AmbiguousContentError('Неоднозначные одинаковые файлы: не все оригиналы входят в проверенный набор')
+                raise AmbiguousContentError(tr('Неоднозначные одинаковые файлы: не все оригиналы входят в проверенный набор'))
             await self.mark_pending(approved)
             for candidate in matches:
                 try:
@@ -496,7 +497,7 @@ class AFC:
             if not matches:continue
             active=[source for source in self.content_groups.get(key,[]) if await self.exists(source)]
             if len(matches)!=len(active) or any(media_family(source) not in allowed for source in active):
-                raise AmbiguousContentError('Пакетное удаление затронуло бы файлы вне подтверждённой группы')
+                raise AmbiguousContentError(tr('Пакетное удаление затронуло бы файлы вне подтверждённой группы'))
             approved.update((source['path'],source) for source in active)
             priority=0 if expected in ({'.aae'},{'.dat'}) else 1 if obj['path'].startswith('/PhotoData/') else 2
             for candidate in matches:targets[candidate['identity']]=(priority,candidate)
@@ -569,7 +570,7 @@ class Engine:
 
     async def transfer(self, obj):
         if obj['size'] <= 0:
-            raise IOError('Размер исходного файла недоступен')
+            raise IOError(tr('Размер исходного файла недоступен'))
         relative = obj['path'].lstrip('/')
         if self.backend.name == 'afc':
             relative = 'AFC/'+relative
@@ -577,27 +578,27 @@ class Engine:
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists() and destination.stat().st_size == obj['size']:
             local = file_hash(destination)
-            source = await self.backend.read(obj,None,lambda n:self.progress(obj,'Проверка существующей копии',n))
+            source = await self.backend.read(obj,None,lambda n:self.progress(obj,tr('Проверка существующей копии'),n))
             if local == source:
                 self.save(obj,destination,local,'verified')
                 return
         free = __import__('shutil').disk_usage(self.root).free
         if free < obj['size'] + 512*1024*1024:
-            raise OSError('Недостаточно свободного места на диске')
+            raise OSError(tr('Недостаточно свободного места на диске'))
         temporary = destination.with_name(destination.name+'.iphone-part')
         with temporary.open('wb') as output:
-            source_digest = await self.backend.read(obj,output,lambda n:self.progress(obj,'Копирование',n))
+            source_digest = await self.backend.read(obj,output,lambda n:self.progress(obj,tr('Копирование'),n))
             output.flush()
             os.fsync(output.fileno())
         if temporary.stat().st_size != obj['size'] or file_hash(temporary) != source_digest:
-            raise IOError('Локальная копия не прошла проверку SHA-256')
+            raise IOError(tr('Локальная копия не прошла проверку SHA-256'))
         if hasattr(self.backend,'verify_copy'):
-            self.status('Сверка с контрольной суммой iPhone: '+obj['name'])
+            self.status(tr('Сверка с контрольной суммой iPhone: ')+obj['name'])
             await self.backend.verify_copy(obj,temporary)
         else:
-            source_again = await self.backend.read(obj,None,lambda n:self.progress(obj,'Повторная проверка iPhone',n))
+            source_again = await self.backend.read(obj,None,lambda n:self.progress(obj,tr('Повторная проверка iPhone'),n))
             if source_again != source_digest:
-                raise IOError('Два чтения iPhone дали разные данные')
+                raise IOError(tr('Два чтения iPhone дали разные данные'))
         if destination.exists():
             replaced = self.data/'replaced'/relative
             replaced.parent.mkdir(parents=True,exist_ok=True)
@@ -629,12 +630,12 @@ class Engine:
                 continue
             broad_candidate=candidate['path'].startswith('/DCIM/') and Path(candidate['name']).suffix.lower()!='.aae'
             if not broad_candidate and candidate['size']!=obj['size']:continue
-            digest=await self.backend.read(candidate,None,lambda n:self.progress(candidate,'Поиск одинаковых оригиналов',n))
+            digest=await self.backend.read(candidate,None,lambda n:self.progress(candidate,tr('Поиск одинаковых оригиналов'),n))
             if (candidate['size'],digest) in targets and (broad_candidate or digest==obj['sha256']):
                 duplicates.append(candidate)
                 duplicate_digests[candidate['path']]=digest
         if not duplicates:
-            raise IOError('Не удалось однозначно сопоставить одинаковые файлы; оригиналы сохранены')
+            raise IOError(tr('Не удалось однозначно сопоставить одинаковые файлы; оригиналы сохранены'))
         new_families={media_family(source) for source in duplicates}
         additions=[source for source in inventory if media_family(source) in new_families]
         protected=set()
@@ -654,45 +655,45 @@ class Engine:
             revised=extend_selection_with_families(chosen,additions,protected,self.limit)
         atomic_json(self.data/('selection-before-duplicates-'+str(time.time_ns())+'.json'),chosen)
         atomic_json(self.data/'selection.json',revised)
-        self.log('Добавлены одинаковые оригиналы с полными связанными версиями: '+str(len(additions))+
-                 '; новый набор: '+str(len(revised))+' файлов, '+str(sum(source['size'] for source in revised))+' байт')
+        self.log(tr('Добавлены одинаковые оригиналы с полными связанными версиями: ')+str(len(additions))+
+                 tr('; новый набор: ')+str(len(revised))+tr(' файлов, ')+str(sum(source['size'] for source in revised))+tr(' байт'))
 
     async def run(self):
         old = self.db.execute('SELECT value FROM settings WHERE name="device"').fetchone()
         expected = old[0] if old else None
         previous_backend = self.db.execute('SELECT value FROM settings WHERE name="backend"').fetchone()
-        self.status('Поиск iPhone…','connecting')
+        self.status(tr('Поиск iPhone…'),'connecting')
         if not previous_backend or previous_backend[0]=='afc':
             try:
                 self.backend = await AFC.connect(expected)
             except Exception as e:
-                self.log('AFC пока недоступен: '+str(e))
+                self.log(tr('AFC пока недоступен: ')+str(e))
             if previous_backend and self.backend is None:
-                raise ConnectionError('Жду восстановления соединения AFC с выбранным iPhone')
+                raise ConnectionError(tr('Жду восстановления соединения AFC с выбранным iPhone'))
         if self.backend is None:
             self.backend = WPD(expected)
         self.db.execute('INSERT OR REPLACE INTO settings VALUES ("device",?)',(self.backend.identity,))
         self.db.execute('INSERT OR REPLACE INTO settings VALUES ("backend",?)',(self.backend.name,))
         self.db.commit()
-        self.backend.verify_progress=lambda obj,n:self.progress(obj,'Контрольное чтение iPhone',n)
+        self.backend.verify_progress=lambda obj,n:self.progress(obj,tr('Контрольное чтение iPhone'),n)
         self.backend.index_path=self.data/'wpd-delete-index.json'
         self.backend.requests_path=self.data/'native-delete-requests.json'
         self.backend.batch_plan_path=self.data/'native-batch-plan.json'
-        self.log('Подключено: '+self.backend.name.upper())
+        self.log(tr('Подключено: ')+self.backend.name.upper())
         try:
             selection_path=self.data/'selection.json'
             if selection_path.exists():
                 chosen=json.loads(selection_path.read_text(encoding='utf-8'))
                 total=sum(x['size'] for x in chosen)
                 if self.limit and total>self.limit:
-                    raise ValueError('Сохранённый список превышает установленный лимит')
+                    raise ValueError(tr('Сохранённый список превышает установленный лимит'))
                 objects=None
             else:
                 objects = await self.backend.inventory(lambda msg:self.status(msg,'inventory'))
             if objects is not None and not objects:
-                raise ConnectionError('Медиатека недоступна')
+                raise ConnectionError(tr('Медиатека недоступна'))
             if objects is not None:
-                self.log('Найдено '+str(len(objects))+' файлов; '+str(sum(x['size'] for x in objects))+' байт')
+                self.log(tr('Найдено ')+str(len(objects))+tr(' файлов; ')+str(sum(x['size'] for x in objects))+tr(' байт'))
                 atomic_json(self.data/('inventory-'+self.backend.name+'.json'),objects)
                 chosen=select_media(objects,self.limit)
                 total=sum(x['size'] for x in chosen)
@@ -705,7 +706,7 @@ class Engine:
                 for path,status in self.db.execute('SELECT path,status FROM files WHERE device=? AND backend=?',
                         (self.backend.identity,self.backend.name)):
                     if status in ('deleted','delete_pending') and path not in retained:
-                        raise IOError('Нельзя исключить уже удалённый или подготовленный оригинал')
+                        raise IOError(tr('Нельзя исключить уже удалённый или подготовленный оригинал'))
                 if not (self.data/'selection-before-edits.json').exists():
                     atomic_json(self.data/'selection-before-edits.json',chosen)
                 chosen=revised
@@ -714,8 +715,8 @@ class Engine:
                 self.db.execute('INSERT OR REPLACE INTO settings VALUES ("edits_included","1")')
                 self.db.commit()
             if not chosen:
-                raise ValueError('Нет файлов, помещающихся в заданный лимит')
-            self.status('Выбрано файлов: '+str(len(chosen)),selected_files=len(chosen),selected_bytes=total)
+                raise ValueError(tr('Нет файлов, помещающихся в заданный лимит'))
+            self.status(tr('Выбрано файлов: ')+str(len(chosen)),selected_files=len(chosen),selected_bytes=total)
             for index,obj in enumerate(chosen):
                 record = self.db.execute('SELECT destination,size,sha256,status FROM files WHERE device=? AND backend=? AND path=?',
                                         (self.backend.identity,self.backend.name,obj['path'])).fetchone()
@@ -724,25 +725,25 @@ class Engine:
                     if local.exists() and local.stat().st_size == obj['size'] and file_hash(local)==record[2]:
                         self.completed += obj['size'];self.count += 1
                         if index % 20==0:
-                            self.status('Восстановлено из проверенных копий: '+str(self.count)+' файлов')
+                            self.status(tr('Восстановлено из проверенных копий: ')+str(self.count)+tr(' файлов'))
                         continue
                 for attempt in range(3):
                     try:
                         self.log(f'[{index+1}/{len(chosen)}] '+obj['path'])
                         await self.transfer(obj)
                         if hasattr(self.backend,'reconnect') and (self.count+1) % 1000==0:
-                            self.status('Обновляю соединение AFC; прогресс сохранён')
+                            self.status(tr('Обновляю соединение AFC; прогресс сохранён'))
                             await self.backend.reconnect()
                         self.completed += obj['size'];self.count += 1
-                        self.status('Проверено: '+str(self.count)+' файлов')
+                        self.status(tr('Проверено: ')+str(self.count)+tr(' файлов'))
                         break
                     except Exception as e:
-                        self.log(f'Попытка {attempt+1}: {obj["path"]}: {e}')
+                        self.log(tf('Попытка {0}: {1}: {2}', f'{attempt + 1}', f"{obj['path']}", f'{e}'))
                         if hasattr(self.backend,'reconnect') and recoverable_connection_error(e):
-                            self.status('Восстанавливаю соединение с iPhone; копии сохранены','connecting')
+                            self.status(tr('Восстанавливаю соединение с iPhone; копии сохранены'),'connecting')
                             await self.backend.reconnect()
                             if attempt==2:
-                                raise ConnectionError('Соединение нестабильно. Повторю с сохранённого места') from e
+                                raise ConnectionError(tr('Соединение нестабильно. Повторю с сохранённого места')) from e
                         if attempt==2:
                             self.save(obj,'','','failed',str(e))
                             self.failures.append(dict(path=obj['path'],error=str(e)))
@@ -750,7 +751,7 @@ class Engine:
                             await asyncio.sleep(2)
             if self.failures:
                 atomic_json(self.data/'failures.json',self.failures)
-                self.status('Есть неперенесённые файлы. Оригиналы сохранены. Повторю попытку.','retry')
+                self.status(tr('Есть неперенесённые файлы. Оригиналы сохранены. Повторю попытку.'),'retry')
                 return 2
             # All members of the chosen photo/video families are verified before deletion starts.
             if self.move:
@@ -766,13 +767,13 @@ class Engine:
                     if hasattr(self.backend,'enrich_selection'):
                         current=await self.backend.enrich_selection(members,lambda msg:self.status(msg,'deleting'))
                         if {item['path'] for item in current}-{item['path'] for item in members}:
-                            raise IOError('На iPhone появились новые отредактированные версии; оригинал сохранён')
+                            raise IOError(tr('На iPhone появились новые отредактированные версии; оригинал сохранён'))
                     if hasattr(self.backend,'afc'):
                         listings={}
                         for folder in {source['folder'] for source in members}:
                             listings[folder]=await self.backend.resource_retry(lambda:self.backend.afc.listdir(folder))
                         if unbacked_family_members(members,listings):
-                            raise IOError('На iPhone появились новые версии фото; сначала требуется их копирование')
+                            raise IOError(tr('На iPhone появились новые версии фото; сначала требуется их копирование'))
                     validated=[]
                     for source in members:
                         row=self.db.execute('SELECT destination,sha256,status FROM files WHERE device=? AND backend=? AND path=?',
@@ -780,11 +781,11 @@ class Engine:
                         if row[2]=='deleted':continue
                         local=Path(row[0])
                         if local.stat().st_size!=source['size'] or file_hash(local)!=row[1]:
-                            raise IOError('Связанная копия изменилась: '+str(local))
+                            raise IOError(tr('Связанная копия изменилась: ')+str(local))
                         if hasattr(self.backend,'afc') and await self.backend.exists(source):
                             meta=await self.backend.resource_retry(lambda:self.backend.afc.stat(source['path']))
                             if int(meta['st_size'])!=source['size'] or meta['st_mtime'].isoformat()!=source['mtime']:
-                                raise IOError('Связанный оригинал изменился: '+source['path'])
+                                raise IOError(tr('Связанный оригинал изменился: ')+source['path'])
                         validated.append((source,local,row[1]))
                     for source,local,digest in validated:
                         self.save(source,local,digest,'delete_pending')
@@ -801,9 +802,9 @@ class Engine:
                         elif state=='delete_pending':pending.append(dict(source,sha256=digest))
                     pending=[source for source in pending if media_family(source) not in blocked]
                     if pending:
-                        self.status('Проверка группы оставшихся видео перед пакетным удалением','deleting')
+                        self.status(tr('Проверка группы оставшихся видео перед пакетным удалением'),'deleting')
                         count=await self.backend.batch_delete_pending(pending)
-                        self.log('Пакетная операция Windows: '+str(count)+' проверенных файлов')
+                        self.log(tr('Пакетная операция Windows: ')+str(count)+tr(' проверенных файлов'))
                 delete_priority=lambda obj:(media_family(obj), 3 if obj.get('support_only') else 2 if Path(obj['name']).suffix.lower()=='.aae' else
                     (1 if Path(obj['name']).suffix.lower() in {'.mov','.mp4','.m4v'} else 0),
                     Path(obj['name']).stem.upper().startswith('IMG_E'))
@@ -815,11 +816,11 @@ class Engine:
                         continue
                     destination=Path(record[0])
                     if destination.stat().st_size != obj['size'] or file_hash(destination)!=record[1]:
-                        raise IOError('Копия изменилась перед удалением: '+str(destination))
+                        raise IOError(tr('Копия изменилась перед удалением: ')+str(destination))
                     if hasattr(self.backend,'verify_copy') and not getattr(self.backend,'deletion_checks_content',False) and await self.backend.exists(obj):
-                        self.status('Проверка оригинала перед удалением: '+obj['name'],'deleting')
+                        self.status(tr('Проверка оригинала перед удалением: ')+obj['name'],'deleting')
                         await self.backend.verify_copy(obj,destination)
-                    self.status('Удаление проверенного оригинала: '+obj['name'],'deleting')
+                    self.status(tr('Удаление проверенного оригинала: ')+obj['name'],'deleting')
                     delete_obj=dict(obj,sha256=record[1],resumed_pending=record[2]=='delete_pending')
                     exists=await self.backend.exists(obj)
                     if not exists and record[2]!='delete_pending':
@@ -827,7 +828,7 @@ class Engine:
                         related_deleted=any(self.db.execute('SELECT status FROM files WHERE device=? AND backend=? AND path=?',
                             (self.backend.identity,self.backend.name,x['path'])).fetchone()==('deleted',) for x in related)
                         if not related_deleted:
-                            raise IOError('Исходный файл исчез до удаления: '+obj['path'])
+                            raise IOError(tr('Исходный файл исчез до удаления: ')+obj['path'])
                     if exists:
                         self.save(obj,destination,record[1],'delete_pending')
                         try:
@@ -835,17 +836,17 @@ class Engine:
                         except AmbiguousContentError:
                             if not hasattr(self.backend,'afc'):raise
                             await self.include_duplicate_families(chosen,delete_obj)
-                            self.status('Набор дополнен одинаковыми оригиналами. Продолжу после проверки новых копий.','retry')
+                            self.status(tr('Набор дополнен одинаковыми оригиналами. Продолжу после проверки новых копий.'),'retry')
                             return 2
                         except NativeExportUnavailableError:
-                            self.log('Оставлен на iPhone: нет точного экспорта Windows: '+obj['path'])
+                            self.log(tr('Оставлен на iPhone: нет точного экспорта Windows: ')+obj['path'])
                             continue
                         if removed is False:
                             continue
                     self.save(obj,destination,record[1],'deleted')
                     self.deleted += 1
                     if hasattr(self.backend,'reconnect') and self.deleted % 1000==0:
-                        self.status('Обновляю соединение AFC после удаления','deleting')
+                        self.status(tr('Обновляю соединение AFC после удаления'),'deleting')
                         await self.backend.reconnect()
                 # A native photo delete can finish only after its rendered edit
                 # and Live Photo resources are also removed. Confirm all paths.
@@ -853,7 +854,7 @@ class Engine:
                 for obj in chosen:
                     row=self.db.execute('SELECT destination,sha256,status FROM files WHERE device=? AND backend=? AND path=?',
                         (self.backend.identity,self.backend.name,obj['path'])).fetchone()
-                    self.status('Проверка удаления всех версий: '+obj['name'],'deleting')
+                    self.status(tr('Проверка удаления всех версий: ')+obj['name'],'deleting')
                     if await self.backend.exists(obj):
                         remaining.append(obj)
                         if row[2]=='deleted':self.deleted-=1
@@ -864,13 +865,13 @@ class Engine:
                 if remaining:
                     assets=len({media_family(obj) for obj in remaining})
                     atomic_json(self.data/'remaining-sources.json',dict(files=remaining,assets=assets,time=time.time()))
-                    self.status('Копии проверены. На iPhone осталось '+str(assets)+
-                        ' фото/видео с данными правок. Переподключите разблокированный телефон с открытым приложением «Фото», затем нажмите «Начать / продолжить».',
+                    self.status(tr('Копии проверены. На iPhone осталось ')+str(assets)+
+                        tr(' фото/видео с данными правок. Переподключите разблокированный телефон с открытым приложением «Фото», затем нажмите «Начать / продолжить».'),
                         'attention',remaining_files=len(remaining),remaining_assets=assets)
                     return 3
             if self.move and (self.data/'remaining-sources.json').exists():
                 atomic_json(self.data/'remaining-sources.json',dict(files=[],assets=0,time=time.time(),status='complete'))
-            self.status('Перенос и проверка завершены','complete',selected_files=len(chosen),selected_bytes=total)
+            self.status(tr('Перенос и проверка завершены'),'complete',selected_files=len(chosen),selected_bytes=total)
             atomic_json(self.data/'result.json',dict(status='complete',files=self.count,bytes=self.completed,
                         deleted_files=self.deleted,backend=self.backend.name,finished=time.time()))
             return 0
